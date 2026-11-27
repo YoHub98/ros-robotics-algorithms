@@ -1,0 +1,5 @@
+<launch>
+  <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_4.launch"/>
+  <rosparam file="$(find rrt)/config/params.yaml" command="load"/>
+  <node pkg="rrt" type="goal_seek.py" name="goal_seek" output="screen"/>
+</launch>

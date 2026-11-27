@@ -1,0 +1,8 @@
+<!-- No need to modify anything here -->
+<launch>
+  <node pkg="bayesian_estimation" type="bayesian_estimation.py" name="bayesian_estimation" output="screen" />
+  <rosparam>
+    show_plot: true
+    plot_rate: 1
+  </rosparam>
+</launch>

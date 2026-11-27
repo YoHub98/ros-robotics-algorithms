@@ -1,0 +1,4 @@
+<launch>
+    <node pkg="pursuer_evader" type="pursuer.py" name="pursuer_node" output="screen"/>
+</launch>
+

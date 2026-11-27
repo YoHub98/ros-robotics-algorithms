@@ -1,0 +1,9 @@
+<launch>
+  <rosparam file="$(find car_purepursuit)/config/params.yaml" command="load"/>
+  
+  <node name="purepursuit_node"
+        pkg="car_purepursuit" 
+        type="purepursuit.py" 
+        output="screen"/>
+        
+</launch>

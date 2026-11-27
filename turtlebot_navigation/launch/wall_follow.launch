@@ -1,0 +1,4 @@
+<launch>
+  <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_2.launch"/>
+  <node name="wall_follower" pkg="turtlebot_navigation" type="wall_follower.py" output="screen"/>
+</launch>

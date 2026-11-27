@@ -1,0 +1,5 @@
+<launch>
+    <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_4.launch"/>
+    <rosparam file="$(find turtlebot_navigation)/config/params.yaml" command="load" />
+    <node name="bug2_node" pkg="turtlebot_navigation" type="bug2_navigation.py" output="screen"/>
+</launch>

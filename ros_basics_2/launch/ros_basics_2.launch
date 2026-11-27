@@ -1,0 +1,9 @@
+<launch>
+  <node name="controller" pkg="ros_basics_2" type="control_pub.py" output="screen"/>
+  <!-- Add your code below this line -->
+  
+  <node name="turtlesim_node" pkg="turtlesim" type="turtlesim_node" output="screen"/>
+  <node name="cmd_repub" pkg="ros_basics_2" type="republisher.py" output="screen"/>
+  
+  <!-- Add your code above this line -->
+</launch>

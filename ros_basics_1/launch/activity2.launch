@@ -1,0 +1,10 @@
+<launch>
+    <!-- Launching the publisher node -->
+    <node pkg="ros_basics_1" type="simple_pub.py" name="count_publisher" output="screen" />
+
+    <!-- Launching the subscriber node -->
+    <node pkg="ros_basics_1" type="simple_sub.py" name="count_subscriber" output="screen" />
+
+    <!-- Launching the republisher node -->
+    <node pkg="ros_basics_1" type="republisher.py" name="count_square_node" output="screen" />
+</launch>

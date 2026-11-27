@@ -1,0 +1,3 @@
+method: "dfs"
+start: [2,2]
+goal: [9,9]

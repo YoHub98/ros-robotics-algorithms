@@ -1,0 +1,8 @@
+<launch>
+    <!-- Launch the TurtleBot3 Stage 2 simulation -->
+    <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_2.launch" />
+
+    <!-- Launch the laser processing node -->
+    <node pkg="laser_processing" type="laserscan.py" name="laser_processor" output="screen"/>
+</launch>
+

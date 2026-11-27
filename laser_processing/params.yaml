@@ -1,0 +1,4 @@
+crop_angle_min : 0 #Minimum angle to crop the scan
+crop_angle_max : 6.2831 #Maximum angle to crop the scan
+crop_distance_min : 0.11999 #Minimum distance to crop the scan
+crop_distance_max : 3.5 #Maximum distance to crop the scan

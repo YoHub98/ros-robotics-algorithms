@@ -1,0 +1,5 @@
+<launch>
+    <rosparam command="load" file="$(find ransac)/config/demo.yaml"/>
+    <node pkg="rviz" type="rviz" name="rviz" args="-d $(find ransac)/rviz/demo.rviz"/>
+    <node pkg="ransac" type="marker_demo.py" name="marker_publisher"/>
+</launch>

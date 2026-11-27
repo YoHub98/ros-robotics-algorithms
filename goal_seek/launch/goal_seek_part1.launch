@@ -1,0 +1,7 @@
+<launch>
+  <!-- Launch TurtleBot3 simulation -->
+  <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_empty_world.launch"/>
+
+  <!-- Launch goal seek node -->
+  <node name="goal_seek_node" pkg="goal_seek" type="goal_seek_part1.py" output="screen"/>
+</launch>

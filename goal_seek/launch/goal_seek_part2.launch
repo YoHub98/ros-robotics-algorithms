@@ -1,0 +1,8 @@
+<launch>
+  <!-- Launch TurtleBot3 simulation -->
+  <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_empty_world.launch"/>
+
+    <!-- Start goal seeker with PID controller -->
+    <node name="goal_seeker_pid" pkg="goal_seek" type="goal_seek_part2.py" output="screen"/>
+</launch>
+

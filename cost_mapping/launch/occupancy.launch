@@ -1,0 +1,5 @@
+<launch>
+  <node name="occupancy" pkg="cost_mapping" type="occupancy.py" output="screen">
+    <rosparam file="$(find cost_mapping)/config/params.yaml" command="load" />
+  </node>
+</launch>
