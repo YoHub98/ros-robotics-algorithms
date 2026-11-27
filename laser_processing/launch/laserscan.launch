@@ -1,8 +1,18 @@
 <launch>
-    <!-- Launch the TurtleBot3 Stage 2 simulation -->
-    <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_2.launch" />
+  <arg name="rviz" default="true"/>
 
-    <!-- Launch the laser processing node -->
-    <node pkg="laser_processing" type="laserscan.py" name="laser_processor" output="screen"/>
+  <!-- TurtleBot3 in the Stage 2 world -->
+  <include file="$(find turtlebot3_gazebo)/launch/turtlebot3_stage_2.launch"/>
+
+  <!-- Scan cropping node; crop window comes from params.yaml -->
+  <node pkg="laser_processing" type="laserscan.py" name="laser_processor" output="screen">
+    <rosparam file="$(find laser_processing)/params.yaml" command="load"/>
+  </node>
+
+  <!-- RViz: raw /scan (white) vs /cropped_scan (red) -->
+  <group if="$(arg rviz)">
+    <param name="robot_description" command="$(find xacro)/xacro $(find turtlebot3_description)/urdf/turtlebot3_burger.urdf.xacro"/>
+    <node pkg="robot_state_publisher" type="robot_state_publisher" name="robot_state_publisher"/>
+    <node pkg="rviz" type="rviz" name="rviz" args="-d $(find laser_processing)/rviz/scan.rviz"/>
+  </group>
 </launch>
-

@@ -5,7 +5,6 @@ import rospy
 import numpy as np
 import cv2
 import rospkg
-import matplotlib.pyplot as plt
 
 from geometry_msgs.msg import PoseArray, Pose
 from nav_msgs.msg import Odometry
@@ -120,6 +119,7 @@ def publish_path(route):
     pub.publish(pa)
 
 def plot_all(E, route, grid):
+    import matplotlib.pyplot as plt
     h, w = grid.shape
     extent = [ORIGIN[0], ORIGIN[0] + w * RES,
               ORIGIN[1] - h * RES, ORIGIN[1]]

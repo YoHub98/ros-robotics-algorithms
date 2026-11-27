@@ -1,71 +1,66 @@
 #!/usr/bin/env python3
+"""Goal seeking, part 1: rotate-then-drive with proportional control.
+
+Reads goal points from goals.txt (one "x y" pair per line) and visits them in order:
+turn in place until the heading error is below 0.05 rad, then drive straight with a
+speed proportional to the remaining distance (clamped to 0.05-0.25 m/s).
+"""
+import math
+import os
+
 import rospy
-import math as m
-from geometry_msgs.msg import Twist, PoseArray
+from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from tf.transformations import euler_from_quaternion
 
+
 class GoalSeeker:
     def __init__(self):
-        rospy.init_node('goal_seek_node', anonymous=True)
+        self.x = self.y = self.th = 0.0
+        self.have_odom = False
+        self.tol = rospy.get_param("~tolerance", 0.05)
+        self.pause = rospy.get_param("~pause", 2.0)
+        self.pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
+        rospy.Subscriber("/odom", Odometry, self.odom_cb)
 
-        self.x = 0.0
-        self.y = 0.0
-        self.th = 0.0
+    def odom_cb(self, msg):
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        self.x, self.y = p.x, p.y
+        _, _, self.th = euler_from_quaternion([q.x, q.y, q.z, q.w])
+        self.have_odom = True
 
-        self.waypoints = []
-
-        self.cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
-        rospy.Subscriber('/odom', Odometry, self._odom_cb)
-        rospy.Subscriber('/rrt_path', PoseArray, self._path_cb)
-
-        rospy.spin()
-
-    def _odom_cb(self, msg):
-        try:
-            p = msg.pose.pose.position
-            o = msg.pose.pose.orientation
-            _, _, self.th = euler_from_quaternion([o.x, o.y, o.z, o.w])
-            self.x, self.y = p.x, p.y
-        except Exception as e:
-            rospy.logerr(f"[GOAL_SEEK] odom_cb error: {e}")
-
-    def _path_cb(self, msg):
-        try:
-            self.waypoints = [(p.position.x, p.position.y) for p in msg.poses]
-            self._follow_path()
-        except Exception as e:
-            rospy.logerr(f"[GOAL_SEEK] path_cb error: {e}")
-
-    def _follow_path(self):
-        tol = 0.02
+    def go_to(self, gx, gy):
         rate = rospy.Rate(10)
-        for gx, gy in self.waypoints:
-            while not rospy.is_shutdown():
-                dx, dy = gx - self.x, gy - self.y
-                dist = m.hypot(dx, dy)
-                target_yaw = m.atan2(dy, dx)
-                err = m.atan2(m.sin(target_yaw - self.th), m.cos(target_yaw - self.th))
+        cmd = Twist()
+        while not rospy.is_shutdown():
+            dx, dy = gx - self.x, gy - self.y
+            dist = math.hypot(dx, dy)
+            err = math.atan2(math.sin(math.atan2(dy, dx) - self.th), math.cos(math.atan2(dy, dx) - self.th))
+            if dist < self.tol:
+                break
+            if abs(err) > 0.05:
+                cmd.linear.x, cmd.angular.z = 0.0, max(min(1.8 * err, 0.5), -0.5)
+            else:
+                cmd.linear.x, cmd.angular.z = max(min(0.7 * dist, 0.25), 0.05), 0.0
+            self.pub.publish(cmd)
+            rate.sleep()
+        self.pub.publish(Twist())
+        rospy.loginfo("reached (%.2f, %.2f), now at (%.2f, %.2f)", gx, gy, self.x, self.y)
+        rospy.sleep(self.pause)
 
-                cmd = Twist()
-                if abs(err) > 0.05:
-                    cmd.angular.z = max(min(1.8 * err, 0.5), -0.5)
-                else:
-                    if dist > tol:
-                        cmd.linear.x = max(min(0.7 * dist, 0.25), 0.05)
-                    else:
-                        break
 
-                self.cmd_pub.publish(cmd)
-                rate.sleep()
+def load_goals():
+    path = rospy.get_param("~goals_file", os.path.join(os.path.dirname(os.path.abspath(__file__)), "goals.txt"))
+    with open(path) as fh:
+        return [tuple(map(float, line.split())) for line in fh if line.strip()]
 
-            self.cmd_pub.publish(Twist())
-            rospy.sleep(0.5)
 
-        self.cmd_pub.publish(Twist())
-
-if __name__ == '__main__':
-    try:
-        GoalSeeker()
-    except rospy.ROSInterruptException:
-        pass
+if __name__ == "__main__":
+    rospy.init_node("goal_seek_part1")
+    seeker = GoalSeeker()
+    while not seeker.have_odom and not rospy.is_shutdown():
+        rospy.sleep(0.1)
+    for gx, gy in load_goals():
+        rospy.loginfo("heading to (%.2f, %.2f)", gx, gy)
+        seeker.go_to(gx, gy)
+    rospy.loginfo("all goals reached")

@@ -1,40 +1,33 @@
 #!/usr/bin/env python3
+"""Reactive wall follower (TurtleBot3, Stage 2 world).
 
+Proportional control on the distance to the wall on the robot's left
+(scan indices 0-35, i.e. the front-left quadrant); turn left when something
+is directly ahead.
+"""
 import rospy
-from sensor_msgs.msg import LaserScan
 from geometry_msgs.msg import Twist
+from sensor_msgs.msg import LaserScan
+
+TARGET_DIST = 1.0   # desired wall distance [m]
+KP = 0.03           # steering gain
+FRONT_STOP = 0.5    # obstacle ahead -> turn [m]
+
 
 def lidar_cb(scan):
-    front_ranges = scan.ranges[330:360] + scan.ranges[0:30]
-    right_side_ranges = scan.ranges[0:35]
-
-    front_distance = min(front_ranges)
-    right_distance = min(right_side_ranges)
-
-    error = tgt_dist - right_distance
-    ang_vel = kp * error
-
-    if abs(ang_vel) > 0.2:
-        ang_vel = 0.2 if ang_vel > 0 else -0.2
-
-    if front_distance < 0.5:
-        vel.linear.x = 0.1
-        vel.angular.z = 0.5
+    front = min(scan.ranges[330:360] + scan.ranges[0:30])
+    side = min(scan.ranges[0:35])
+    cmd = Twist()
+    if front < FRONT_STOP:
+        cmd.linear.x, cmd.angular.z = 0.1, 0.5
     else:
-        vel.linear.x = 0.2
-        vel.angular.z = ang_vel
+        cmd.linear.x = 0.2
+        cmd.angular.z = max(-0.2, min(0.2, KP * (TARGET_DIST - side)))
+    pub.publish(cmd)
 
-    vel_pub.publish(vel)
 
-if __name__ == '__main__':
-    try:
-        rospy.init_node('wall_follower')
-        vel_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
-        vel = Twist()
-        tgt_dist = 1.0
-        kp = 0.03
-        rospy.Subscriber('/scan', LaserScan, lidar_cb)
-        rospy.spin()
-    except rospy.ROSInterruptException:
-        pass
-
+if __name__ == "__main__":
+    rospy.init_node("wall_follower")
+    pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
+    rospy.Subscriber("/scan", LaserScan, lidar_cb, queue_size=1)
+    rospy.spin()

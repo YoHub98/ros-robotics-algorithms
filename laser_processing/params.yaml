@@ -1,4 +1,6 @@
-crop_angle_min : 0 #Minimum angle to crop the scan
-crop_angle_max : 6.2831 #Maximum angle to crop the scan
-crop_distance_min : 0.11999 #Minimum distance to crop the scan
-crop_distance_max : 3.5 #Maximum distance to crop the scan
+# Crop window for /cropped_scan (TurtleBot3 LDS: 0 rad = straight ahead, counter-clockwise positive)
+crop_angle_min: 0.0        # keep the left half-circle ...
+crop_angle_max: 3.14159
+crop_distance_min: 0.12    # ... and only returns between 0.12 m and 2.0 m
+crop_distance_max: 2.0
+# Original submission kept the full scan: angle 0 - 6.2831, distance 0.11999 - 3.5

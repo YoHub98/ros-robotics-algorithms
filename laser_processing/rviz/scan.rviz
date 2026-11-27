@@ -1,0 +1,54 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 0.5
+      Plane Cell Count: 16
+      Reference Frame: odom
+    - Class: rviz/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Robot Description: robot_description
+    - Class: rviz/LaserScan
+      Name: Raw scan
+      Enabled: true
+      Topic: /scan
+      Style: Flat Squares
+      Size (m): 0.03
+      Color Transformer: FlatColor
+      Color: 230; 230; 230
+    - Class: rviz/LaserScan
+      Name: Cropped scan
+      Enabled: true
+      Topic: /cropped_scan
+      Style: Flat Squares
+      Size (m): 0.08
+      Color Transformer: FlatColor
+      Color: 255; 90; 50
+  Enabled: true
+  Global Options:
+    Background Color: 25; 28; 36
+    Fixed Frame: odom
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz/MoveCamera
+    - Class: rviz/PublishPoint
+  Value: true
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Name: Current View
+      Scale: 110
+      X: 0
+      Y: 0
+Window Geometry:
+  Height: 720
+  Width: 900
+  X: 0
+  Y: 0

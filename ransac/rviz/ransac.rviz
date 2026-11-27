@@ -49,21 +49,30 @@ Visualization Manager:
         Z: 0
       Plane: XY
       Plane Cell Count: 10
-      Reference Frame: map
+      Reference Frame: odom
       Value: true
     - Class: rviz/Marker
       Enabled: true
       Marker Topic: /ransac_markers
       Name: Marker
       Namespaces:
-        line: true
+        ransac_lines: true
       Queue Size: 100
+      Value: true
+    - Class: rviz/LaserScan
+      Enabled: true
+      Name: LaserScan
+      Topic: /scan
+      Style: Flat Squares
+      Size (m): 0.04
+      Color Transformer: FlatColor
+      Color: 230; 230; 230
       Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
     Default Light: true
-    Fixed Frame: map
+    Fixed Frame: odom
     Frame Rate: 30
   Name: root
   Tools:

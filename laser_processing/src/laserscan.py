@@ -1,42 +1,50 @@
 #!/usr/bin/env python3
+"""Crop a TurtleBot3 LaserScan by angle and range and republish it on /cropped_scan.
 
-import os, yaml, rospy
+Parameters (loaded from params.yaml by the launch file):
+  crop_angle_min, crop_angle_max       [rad]  angular window to keep (0 = straight ahead, CCW positive)
+  crop_distance_min, crop_distance_max [m]    readings outside this band become "no return" (inf)
+"""
+import math
+
+import rospy
 from sensor_msgs.msg import LaserScan
 
-def load_params():
-    param_file = os.path.expanduser("~/catkin_ws/src/laser_processing/params.yaml")
-    with open(param_file, "r") as file:
-        parameters = yaml.safe_load(file)
-    
-    return float(parameters["crop_angle_min"]), float(parameters["crop_angle_max"]), float(parameters["crop_distance_min"]), float(parameters["crop_distance_max"])
 
-def lidarscan(scan_data):
-    global min_angle, max_angle, min_distance, max_distance, pub
-    
-    angle_increment = scan_data.angle_increment
-    initial_angle = scan_data.angle_min
-    start_index = int((min_angle - initial_angle) / angle_increment)
-    end_index = int((max_angle - initial_angle) / angle_increment)
+class LaserCropper:
+    def __init__(self):
+        self.a_min = float(rospy.get_param("~crop_angle_min", 0.0))
+        self.a_max = float(rospy.get_param("~crop_angle_max", 2 * math.pi))
+        self.d_min = float(rospy.get_param("~crop_distance_min", 0.12))
+        self.d_max = float(rospy.get_param("~crop_distance_max", 3.5))
+        self.pub = rospy.Publisher("/cropped_scan", LaserScan, queue_size=1)
+        rospy.Subscriber("/scan", LaserScan, self.callback, queue_size=1)
+        rospy.loginfo("cropping scan to [%.2f, %.2f] rad and [%.2f, %.2f] m",
+                      self.a_min, self.a_max, self.d_min, self.d_max)
 
-    ranges = [
-        dist if min_distance <= dist <= max_distance else 0.0
-        for dist in scan_data.ranges[start_index:end_index]
-    ]
+    def callback(self, scan):
+        n = len(scan.ranges)
+        start = max(0, int(math.ceil((self.a_min - scan.angle_min) / scan.angle_increment)))
+        end = min(n, int(math.floor((self.a_max - scan.angle_min) / scan.angle_increment)) + 1)
+        if end <= start:
+            return
 
-    msg = LaserScan()
-    msg.header = scan_data.header
-    msg.angle_min = initial_angle + start_index * angle_increment
-    msg.angle_max = initial_angle + end_index * angle_increment
-    msg.angle_increment = angle_increment
-    msg.range_min = scan_data.range_min
-    msg.range_max = scan_data.range_max
-    msg.ranges = ranges
+        out = LaserScan()
+        out.header = scan.header
+        out.angle_min = scan.angle_min + start * scan.angle_increment
+        out.angle_max = scan.angle_min + (end - 1) * scan.angle_increment
+        out.angle_increment = scan.angle_increment
+        out.time_increment = scan.time_increment
+        out.scan_time = scan.scan_time
+        out.range_min = max(scan.range_min, self.d_min)
+        out.range_max = min(scan.range_max, self.d_max)
+        out.ranges = [r if self.d_min <= r <= self.d_max else float("inf") for r in scan.ranges[start:end]]
+        if scan.intensities:
+            out.intensities = scan.intensities[start:end]
+        self.pub.publish(out)
 
-    pub.publish(msg)
 
 if __name__ == "__main__":
-    rospy.init_node("laser_scan_processor", anonymous=True)
-    min_angle, max_angle, min_distance, max_distance = load_params()
-    pub = rospy.Publisher("/cropped_scan", LaserScan, queue_size=1)
-    rospy.Subscriber("/scan", LaserScan, lidarscan)
+    rospy.init_node("laser_scan_processor")
+    LaserCropper()
     rospy.spin()

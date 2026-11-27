@@ -18,6 +18,7 @@ class RANSACNode:
         self.scan_sub = rospy.Subscriber('/scan', LaserScan, self.scan_callback)
     
     def scan_callback(self, msg):
+        self.frame_id = msg.header.frame_id  # points are in the LiDAR frame, not map
         laser_chunks = self.split_laser_scans(msg)
         final_line_list = []
         
@@ -106,7 +107,7 @@ class RANSACNode:
     def publish_lines(self, lines):
         marker = Marker()
         
-        marker.header.frame_id = "map"
+        marker.header.frame_id = getattr(self, "frame_id", "base_scan")
         marker.header.stamp = rospy.Time.now()
         
         marker.ns = "ransac_lines"
@@ -116,7 +117,7 @@ class RANSACNode:
         
         marker.pose.orientation.w = 1.0
         
-        marker.scale.x = 0.1
+        marker.scale.x = 0.04
         
         marker.color.r = 1.0
         marker.color.g = 0.0

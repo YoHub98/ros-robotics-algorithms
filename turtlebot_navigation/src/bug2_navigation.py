@@ -1,151 +1,142 @@
 #!/usr/bin/env python3
+"""Bug2 navigation for a TurtleBot3: goal seeking + wall following, switched on the m-line.
+
+GO_TO_TARGET : steer toward the goal along the m-line (start -> goal).
+WALL_FOLLOW  : entered when an obstacle is closer than block_dist in front; the robot keeps
+               the obstacle on its left side and circles it.
+Leave the wall when the robot is back on the m-line, closer to the goal than where it hit
+the obstacle, and at least min_leave_dist away from that hit point.
+
+LDS-01 scan indexing: 0 = front, 90 = left, 180 = back, 270 = right (1 degree per index).
+"""
+import math
 
 import rospy
-import math
 from geometry_msgs.msg import Twist
-from sensor_msgs.msg import LaserScan
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
 from tf.transformations import euler_from_quaternion
 
-# Global variables
-vel_pub = None
-target_x = 0.0
-target_y = 0.0
-pos_x = 0.0
-pos_y = 0.0
-angle = 0.0
-mode = "GO_TO_TARGET"
-target_dist = 0.2
-block_dist = 0.3
-wall_dist = 0.9
-turn_dist = 0.5
-line_dist = 0.3
-sensor_data = {"front": float('inf'), "right": float('inf'), "left": float('inf')}
-start_x = None
-start_y = None
-min_dist = float('inf')
-move_cmd = Twist()
+# Tuned gains/thresholds from the original submission
+TARGET_DIST = 0.2      # goal reached [m]
+BLOCK_DIST = 0.3       # obstacle in front -> start wall following [m]
+WALL_DIST = 0.9        # desired distance to the wall [m]
+TURN_DIST = 0.5        # obstacle this close in front while following -> turn away [m]
+MIN_LEAVE_DIST = 0.8   # must travel this far from the hit point before leaving the wall [m]
 
-def normalize(angle):
-    return math.atan2(math.sin(angle), math.cos(angle))
 
-def dist(x1, y1, x2, y2):
-    return math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2)
+class Bug2:
+    def __init__(self, goal):
+        self.gx, self.gy = goal
+        self.m_line_tol = rospy.get_param("~m_line_tolerance", 0.15)
+        self.x = self.y = self.yaw = 0.0
+        self.start = None          # first odometry pose: start of the m-line
+        self.hit = None            # where we last met an obstacle
+        self.hit_dist = math.inf   # distance to goal at that hit point
+        self.mode = "GO_TO_TARGET"
+        self.sectors = {"front": math.inf, "left": math.inf, "right": math.inf}
+        self.pub = rospy.Publisher("/cmd_vel", Twist, queue_size=10)
+        rospy.Subscriber("/scan", LaserScan, self.scan_cb, queue_size=1)
+        rospy.Subscriber("/odom", Odometry, self.odom_cb, queue_size=1)
 
-def dist_to_target():
-    return dist(target_x, target_y, pos_x, pos_y)
+    # ---------------------------------------------------------------- sensors
+    def scan_cb(self, msg):
+        r = msg.ranges
+        self.sectors = {
+            "front": min(r[0:40] + r[320:360]),
+            "left": min(r[60:100]),
+            "right": min(r[260:300]),
+        }
 
-def at_target():
-    return dist_to_target() < target_dist
+    def odom_cb(self, msg):
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        self.x, self.y = p.x, p.y
+        _, _, self.yaw = euler_from_quaternion([q.x, q.y, q.z, q.w])
+        if self.start is None:
+            self.start = (self.x, self.y)
+            rospy.loginfo("m-line from (%.2f, %.2f) to (%.2f, %.2f)", self.x, self.y, self.gx, self.gy)
 
-def stop_bot():
-    global move_cmd
-    move_cmd = Twist()
-    vel_pub.publish(move_cmd)
+    # --------------------------------------------------------------- geometry
+    def dist_to_goal(self):
+        return math.hypot(self.gx - self.x, self.gy - self.y)
 
-def on_line():
-    target_slope = (target_y - 0) / (target_x - 0)
-    current_slope = (pos_y - 0) / (pos_x - 0) if pos_x != 0 else float('inf')
-    return abs(target_slope - current_slope) < line_dist
+    def on_m_line(self):
+        sx, sy = self.start
+        lx, ly = self.gx - sx, self.gy - sy
+        length = math.hypot(lx, ly) or 1e-9
+        return abs(lx * (self.y - sy) - ly * (self.x - sx)) / length < self.m_line_tol
 
-def should_switch():
-    if not start_x or not start_y:
-        return False
-    if not on_line():
-        return False
-    if dist_to_target() >= min_dist:
-        return False
-    if dist(pos_x, pos_y, start_x, start_y) < 0.8:
-        return False
-    return True
+    def heading_error(self):
+        target = math.atan2(self.gy - self.y, self.gx - self.x)
+        return math.atan2(math.sin(target - self.yaw), math.cos(target - self.yaw))
 
-def follow_wall():
-    global move_cmd
-    move_cmd = Twist()
-    if sensor_data["front"] < turn_dist:
-        move_cmd.linear.x = 0.0
-        move_cmd.angular.z = -0.55
-    elif sensor_data["right"] < wall_dist - 0.07:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = 0.1
-    elif sensor_data["right"] > wall_dist + 0.1:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = -0.3
-    else:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = 0.0
+    # -------------------------------------------------------------- behaviors
+    def go_to_target(self):
+        cmd = Twist()
+        cmd.linear.x = 0.1
+        cmd.angular.z = 0.12 * self.heading_error()
+        return cmd
 
-def align_to_target():
-    global move_cmd
-    target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-    angle_diff = normalize(target_angle - angle)
-    move_cmd = Twist()
-    while abs(angle_diff) > 0.02 and not rospy.is_shutdown():
-        move_cmd.angular.z = 0.1 if angle_diff > 0 else -0.1
-        vel_pub.publish(move_cmd)
-        rospy.sleep(0.1)
-        target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-        angle_diff = normalize(target_angle - angle)
-    stop_bot()
+    def follow_wall(self):
+        cmd = Twist()
+        s = self.sectors
+        if s["front"] < TURN_DIST:
+            cmd.angular.z = -0.55                 # blocked: turn right, wall stays on the left
+        elif s["left"] < WALL_DIST - 0.07:
+            cmd.linear.x, cmd.angular.z = 0.05, 0.1
+        elif s["left"] > WALL_DIST + 0.1:
+            cmd.linear.x, cmd.angular.z = 0.05, -0.3
+        else:
+            cmd.linear.x = 0.05
+        return cmd
 
-def go_to_target():
-    global move_cmd
-    move_cmd = Twist()
-    move_cmd.linear.x = 0.1
-    target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-    angle_diff = normalize(target_angle - angle)
-    move_cmd.angular.z = 0.12 * angle_diff
+    def should_leave_wall(self):
+        return (self.hit is not None
+                and self.on_m_line()
+                and self.dist_to_goal() < self.hit_dist
+                and math.hypot(self.x - self.hit[0], self.y - self.hit[1]) > MIN_LEAVE_DIST)
 
-def lidar_callback(msg):
-    global sensor_data
-    sensor_data = {
-        "front": min(min(msg.ranges[0:40] + msg.ranges[320:360]), float('inf')),
-        "right": min(min(msg.ranges[60:100]), float('inf')),
-        "left": min(min(msg.ranges[260:300]), float('inf'))
-    }
+    def align_to_goal(self):
+        cmd = Twist()
+        while abs(self.heading_error()) > 0.02 and not rospy.is_shutdown():
+            cmd.angular.z = 0.1 if self.heading_error() > 0 else -0.1
+            self.pub.publish(cmd)
+            rospy.sleep(0.1)
+        self.pub.publish(Twist())
 
-def odom_callback(msg):
-    global pos_x, pos_y, angle
-    pos_x = msg.pose.pose.position.x
-    pos_y = msg.pose.pose.position.y
-    o_q = msg.pose.pose.orientation
-    roll, pitch, yaw = euler_from_quaternion([o_q.x, o_q.y, o_q.z, o_q.w])
-    angle = yaw
-
-def main_loop():
-    global mode, start_x, start_y, min_dist
-    rate = rospy.Rate(10)
-    while not rospy.is_shutdown():
-        if at_target():
-            stop_bot()
-            break
-
-        if mode == "GO_TO_TARGET":
-            if sensor_data["front"] < block_dist:
-                start_x, start_y = pos_x, pos_y
-                min_dist = dist_to_target()
-                mode = "WALL_FOLLOW"
+    # ------------------------------------------------------------------- loop
+    def run(self):
+        rate = rospy.Rate(10)
+        while self.start is None and not rospy.is_shutdown():
+            rate.sleep()
+        while not rospy.is_shutdown():
+            if self.dist_to_goal() < TARGET_DIST:
+                self.pub.publish(Twist())
+                rospy.loginfo("goal reached at (%.2f, %.2f)", self.x, self.y)
+                return
+            if self.mode == "GO_TO_TARGET":
+                if self.sectors["front"] < BLOCK_DIST:
+                    self.hit, self.hit_dist = (self.x, self.y), self.dist_to_goal()
+                    self.mode = "WALL_FOLLOW"
+                    rospy.loginfo("obstacle hit at (%.2f, %.2f) -> WALL_FOLLOW", self.x, self.y)
+                    cmd = self.follow_wall()
+                else:
+                    cmd = self.go_to_target()
             else:
-                go_to_target()
+                if self.should_leave_wall():
+                    rospy.loginfo("back on m-line at (%.2f, %.2f) -> GO_TO_TARGET", self.x, self.y)
+                    self.pub.publish(Twist())
+                    self.align_to_goal()
+                    self.mode = "GO_TO_TARGET"
+                    cmd = self.go_to_target()
+                else:
+                    cmd = self.follow_wall()
+            self.pub.publish(cmd)
+            rate.sleep()
 
-        elif mode == "WALL_FOLLOW":
-            if should_switch():
-                stop_bot()
-                align_to_target()
-                mode = "GO_TO_TARGET"
-            else:
-                follow_wall()
-
-        vel_pub.publish(move_cmd)
-        rate.sleep()
 
 if __name__ == "__main__":
     rospy.init_node("bug2_node")
-    goal_pos = rospy.get_param('/goal_position')
-    target_x, target_y = goal_pos
-
-    vel_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=10)
-    scan_sub = rospy.Subscriber('/scan', LaserScan, lidar_callback)
-    odom_sub = rospy.Subscriber('/odom', Odometry, odom_callback)
-
-    main_loop()
+    goal = rospy.get_param("/goal_position")
+    rospy.loginfo("goal: (%.2f, %.2f)", goal[0], goal[1])
+    Bug2(goal).run()

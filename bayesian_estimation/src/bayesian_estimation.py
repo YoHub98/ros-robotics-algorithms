@@ -107,97 +107,44 @@ class BayesFilter:
 
 
     def action_update(self, motion):
-        '''
-        Args:
-        motion: string of direction of action. Can only be 'U', 'D', 'L', 'R'
-        
-        Function estimationCb() in this file calls this function when it receives an action command n times. Uses the current belief (self.belief) and the action to compute the new belief.
-        
-        Returns:
-        new_belief: numpy array of new belief after action update
-        '''
-        new_belief = np.zeros(self.belief.shape)
-        
-        # Compute new belief and return based on current "motion" and current belief from self.belief
-        # Task 1: ===============================================
+        """Prediction step for one unit action ('U', 'D', 'L' or 'R').
 
-        # Perform the action update here
-        
-        rows = self.belief.shape[0]
-        cols = self.belief.shape[1]
-
-        dx = 0
-        dy = 0
-        
-        if motion == 'U':
-            dy = 1
-        elif motion == 'D':
-            dy = -1
-        elif motion == 'L':
-            dx = -1
-        elif motion == 'R':
-            dx = 1
-
-        
+        The robot moves 0, 1 or 2 cells with probabilities self.action_probs. When a move
+        would leave the grid, its probability lands on the last valid cell in that
+        direction (the assignment's edge rule), so no probability mass is lost.
+        """
+        dx, dy = {"U": (0, 1), "D": (0, -1), "L": (-1, 0), "R": (1, 0)}[motion]
+        rows, cols = self.belief.shape
+        new_belief = np.zeros_like(self.belief)
         for y in range(rows):
             for x in range(cols):
-                current_cell = self.belief[y][x]
-                
-                for step_index in range(len(self.action_probs)):
-                    step_probability = self.action_probs[step_index]
-          
-                    new_x = x + dx * step_index
-                    new_y = y + dy * step_index
-                    
-                    if new_x >= 0 and new_x < cols and new_y >= 0 and new_y < rows:
-                        new_belief[new_y][new_x] += current_cell * step_probability
-                    
-        new_belief = np.around(new_belief, decimals=3)
-        new_belief = new_belief / np.sum(new_belief)
-        
-        # ========================================================
-        
-        return new_belief
+                p = self.belief[y, x]
+                if p == 0:
+                    continue
+                for steps, p_step in enumerate(self.action_probs):
+                    nx = min(max(x + dx * steps, 0), cols - 1)
+                    ny = min(max(y + dy * steps, 0), rows - 1)
+                    new_belief[ny, nx] += p * p_step
+        return new_belief / new_belief.sum()
 
     def observation_update(self, obs):
-        '''
-        Args:
-        obs: string of observation. Is of the form 'Xn' or 'Yn' where n is index of the observation. X10 means that the sensor thinks that all X values with index 10 are likely to be true. Y5 would mean that all Y values with index 5 are likely to be true.
-        
-        Function estimationCb() in this file calls this function when it receives an observation command. Uses the current belief (self.belief) and the observation to compute the new belief.
-        
-        Returns:
-        new_belief: numpy array of new belief after sensor update
-        '''
-        new_belief = np.zeros(self.belief.shape)
+        """Correction step for an observation 'Xn' or 'Yn'.
 
-        # Compute belief and return based on current "obs" and current belief from self.belief
-        # Task 2: ===============================================
-
-        # Perform the sensor update here
-        
-        direction = obs[0]
-        index = int(obs[1:])
-
-        rows = self.belief.shape[0]
-        cols = self.belief.shape[1]
-
-        for y in range(rows):
-            for x in range(cols):
-                if direction == 'X':
-                    compare_index = x
-                else:
-                    compare_index = y
-                for offset in range(-2, 3):
-                    obs_prob = self.obs_probs[offset + 2]
-                    if compare_index == index + offset:
-                        new_belief[y][x] = self.belief[y][x] * obs_prob
-
-        new_belief = np.around(new_belief, decimals=3)
-        new_belief = new_belief / np.sum(new_belief)
-        
-        # ========================================================
-        return new_belief
+        The sensor reports the true column/row with p=0.4, one off with 0.2 each and two off
+        with 0.1 each. Off-grid probability is folded onto the nearest valid index.
+        """
+        axis, index = obs[0], int(obs[1:])
+        rows, cols = self.belief.shape
+        n = cols if axis == "X" else rows
+        likelihood = np.zeros(n)
+        for offset, p in zip(range(-2, 3), self.obs_probs):
+            likelihood[min(max(index + offset, 0), n - 1)] += p
+        new_belief = self.belief * (likelihood[np.newaxis, :] if axis == "X" else likelihood[:, np.newaxis])
+        total = new_belief.sum()
+        if total == 0:
+            rospy.logwarn("observation %s is impossible under the current belief; ignoring it", obs)
+            return self.belief
+        return new_belief / total
 
 
 """

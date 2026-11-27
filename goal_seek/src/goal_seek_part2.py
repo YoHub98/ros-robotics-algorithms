@@ -1,162 +1,84 @@
 #!/usr/bin/env python3
+"""Goal seeking, part 2: simultaneous heading and distance PID control.
+
+Unlike part 1 (turn, then drive), this node steers and drives at the same time:
+  angular.z = PID(heading error)
+  linear.x  = PID(distance) scaled by cos(heading error), so the robot slows down
+              while it is still facing the wrong way and never reverses.
+Integral terms are clamped (anti-windup) and reset at every new goal.
+"""
+import math
+import os
 
 import rospy
-import math
 from geometry_msgs.msg import Twist
-from sensor_msgs.msg import LaserScan
 from nav_msgs.msg import Odometry
 from tf.transformations import euler_from_quaternion
 
-# Global variables
-vel_pub = None
-target_x = 0.0
-target_y = 0.0
-pos_x = 0.0
-pos_y = 0.0
-angle = 0.0
-mode = "GO_TO_TARGET"
-target_dist = 0.2
-block_dist = 0.34
-wall_dist = 0.9
-turn_dist = 0.6
-line_dist = 0.1
-sensor_data = {"front": float('inf'), "right": float('inf'), "left": float('inf')}
-start_x = None
-start_y = None
-min_dist = float('inf')
-move_cmd = Twist()
 
-def odom_callback(msg):
-    global pos_x, pos_y, angle
-    pos_x = msg.pose.pose.position.x
-    pos_y = msg.pose.pose.position.y
-    o_q = msg.pose.pose.orientation
-    roll, pitch, yaw = euler_from_quaternion([o_q.x, o_q.y, o_q.z, o_q.w])
-    angle = yaw  # Use yaw for the robot's orientation
+class PID:
+    def __init__(self, kp, ki, kd, i_limit):
+        self.kp, self.ki, self.kd, self.i_limit = kp, ki, kd, i_limit
+        self.reset()
 
-    # Display current location of the robot
-    rospy.loginfo(f"Current location: ({pos_x:.2f}, {pos_y:.2f})")
+    def reset(self):
+        self.integral, self.prev = 0.0, None
 
-def lidar_callback(msg):
-    global sensor_data
-    sensor_data = {
-        "front": min(min(msg.ranges[0:40] + msg.ranges[320:360]), float('inf')),
-        "right": min(min(msg.ranges[60:100]), float('inf')),
-        "left": min(min(msg.ranges[260:300]), float('inf'))
-    }
+    def __call__(self, err, dt):
+        self.integral = max(-self.i_limit, min(self.i_limit, self.integral + err * dt))
+        deriv = 0.0 if self.prev is None else (err - self.prev) / dt
+        self.prev = err
+        return self.kp * err + self.ki * self.integral + self.kd * deriv
 
-def go_to_target():
-    global move_cmd
-    move_cmd = Twist()
-    move_cmd.linear.x = 0.1
-    target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-    angle_diff = normalize(target_angle - angle)
-    move_cmd.angular.z = 0.12 * angle_diff
 
-def align_to_target():
-    global move_cmd
-    target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-    angle_diff = normalize(target_angle - angle)
-    move_cmd = Twist()
-    while abs(angle_diff) > 0.02 and not rospy.is_shutdown():
-        move_cmd.angular.z = 0.1 if angle_diff > 0 else -0.1
-        vel_pub.publish(move_cmd)
-        rospy.sleep(0.1)
-        target_angle = math.atan2(target_y - pos_y, target_x - pos_x)
-        angle_diff = normalize(target_angle - angle)
-    stop_bot()
+class PIDGoalSeeker:
+    def __init__(self):
+        self.x = self.y = self.th = 0.0
+        self.have_odom = False
+        g = lambda name, d: rospy.get_param("~" + name, d)
+        self.lin = PID(g("kp_lin", 0.6), g("ki_lin", 0.02), g("kd_lin", 0.05), 1.0)
+        self.ang = PID(g("kp_ang", 2.0), g("ki_ang", 0.05), g("kd_ang", 0.15), 0.5)
+        self.v_max, self.w_max = g("v_max", 0.22), g("w_max", 1.5)
+        self.tol = g("tolerance", 0.05)
+        self.pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
+        rospy.Subscriber("/odom", Odometry, self.odom_cb)
 
-def follow_wall():
-    global move_cmd
-    move_cmd = Twist()
-    if sensor_data["front"] < turn_dist:
-        move_cmd.linear.x = 0.0
-        move_cmd.angular.z = 0.55
-    elif sensor_data["right"] < wall_dist - 0.07:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = -0.1
-    elif sensor_data["right"] > wall_dist + 0.1:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = -0.3
-    else:
-        move_cmd.linear.x = 0.05
-        move_cmd.angular.z = 0.0
+    def odom_cb(self, msg):
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        self.x, self.y = p.x, p.y
+        _, _, self.th = euler_from_quaternion([q.x, q.y, q.z, q.w])
+        self.have_odom = True
 
-def should_switch():
-    if not start_x or not start_y:
-        return False
-    if not on_line():
-        return False
-    if dist_to_target() >= min_dist:
-        return False
-    if dist(pos_x, pos_y, start_x, start_y) < 0.5:
-        return False
-    return True
+    def go_to(self, gx, gy):
+        self.lin.reset()
+        self.ang.reset()
+        rate, dt = rospy.Rate(20), 0.05
+        cmd = Twist()
+        while not rospy.is_shutdown():
+            dx, dy = gx - self.x, gy - self.y
+            dist = math.hypot(dx, dy)
+            if dist < self.tol:
+                break
+            err = math.atan2(math.sin(math.atan2(dy, dx) - self.th), math.cos(math.atan2(dy, dx) - self.th))
+            w = max(-self.w_max, min(self.w_max, self.ang(err, dt)))
+            v = max(0.0, min(self.v_max, self.lin(dist, dt))) * max(0.0, math.cos(err)) ** 2
+            cmd.linear.x, cmd.angular.z = v, w
+            self.pub.publish(cmd)
+            rate.sleep()
+        self.pub.publish(Twist())
+        rospy.loginfo("reached (%.2f, %.2f), final error %.3f m", gx, gy, math.hypot(gx - self.x, gy - self.y))
+        rospy.sleep(1.0)
 
-def on_line():
-    target_slope = (target_y - 0) / (target_x - 0)
-    current_slope = (pos_y - 0) / (pos_x - 0) if pos_x != 0 else float('inf')
-    return abs(target_slope - current_slope) < line_dist
-
-def normalize(angle):
-    return math.atan2(math.sin(angle), math.cos(angle))
-
-def at_target():
-    return dist_to_target() < target_dist
-
-def stop_bot():
-    global move_cmd
-    move_cmd = Twist()
-    vel_pub.publish(move_cmd)
-
-def dist_to_target():
-    return dist(target_x, target_y, pos_x, pos_y)
-
-def dist(x1, y1, x2, y2):
-    return math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2)
-
-def main_loop():
-    global mode, start_x, start_y, min_dist
-    rate = rospy.Rate(10)
-    while not rospy.is_shutdown():
-        if at_target():
-            stop_bot()
-            break
-
-        if mode == "GO_TO_TARGET":
-            if sensor_data["front"] < block_dist:
-                start_x, start_y = pos_x, pos_y
-                min_dist = dist_to_target()
-                mode = "WALL_FOLLOW"
-            else:
-                go_to_target()
-
-        elif mode == "WALL_FOLLOW":
-            if should_switch():
-                stop_bot()
-                rospy.sleep(1.5)
-                align_to_target()
-                mode = "GO_TO_TARGET"
-            else:
-                follow_wall()
-
-        vel_pub.publish(move_cmd)
-        rate.sleep()
 
 if __name__ == "__main__":
-    rospy.init_node("bug2_node")
-
-    # Load goal position from YAML file
-    goal_pos = rospy.get_param('/goal_position')
-    target_x, target_y = goal_pos
-
-    # Display goal location
-    rospy.loginfo(f"Goal location to reach: ({target_x}, {target_y})")
-
-    # Initialize publishers and subscribers
-    vel_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=10)
-    scan_sub = rospy.Subscriber('/scan', LaserScan, lidar_callback)
-    odom_sub = rospy.Subscriber('/odom', Odometry, odom_callback)
-
-    # Start the main loop
-    main_loop()
+    rospy.init_node("goal_seek_part2")
+    path = rospy.get_param("~goals_file", os.path.join(os.path.dirname(os.path.abspath(__file__)), "goals.txt"))
+    with open(path) as fh:
+        goals = [tuple(map(float, l.split())) for l in fh if l.strip()]
+    seeker = PIDGoalSeeker()
+    while not seeker.have_odom and not rospy.is_shutdown():
+        rospy.sleep(0.1)
+    for gx, gy in goals:
+        rospy.loginfo("heading to (%.2f, %.2f)", gx, gy)
+        seeker.go_to(gx, gy)
+    rospy.loginfo("all goals reached")

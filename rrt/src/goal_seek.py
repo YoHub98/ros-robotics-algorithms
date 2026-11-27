@@ -12,8 +12,9 @@ from geometry_msgs.msg import Twist
 from rrt import (
     grow_tree,
     build_route,
+    dist,
     RES,
-    plot_all
+    ORIGIN,
 )
 
 pose = [0.0, 0.0, 0.0]
@@ -29,6 +30,24 @@ def load_config():
     goal = cfg['goal_position']
     map_path = os.path.join(pkg_dir, 'map', grid_name)
     return pkg_dir, map_path, tuple(goal)
+
+def save_plot(E, route, grid, path):
+    """Save the tree and path as an image instead of blocking on plt.show()."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    h, w = grid.shape
+    extent = [ORIGIN[0], ORIGIN[0] + w * RES, ORIGIN[1] - h * RES, ORIGIN[1]]
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.imshow(grid, cmap="gray_r", origin="upper", extent=extent)
+    for a, b in E:
+        ax.plot([a[0], b[0]], [a[1], b[1]], color="#9ab", lw=0.8)
+    ax.plot([p[0] for p in route], [p[1] for p in route], color="#e4572e", lw=2.5, marker="o", ms=4)
+    ax.set_title("RRT tree and path")
+    fig.savefig(path, dpi=120, bbox_inches="tight")
+    plt.close(fig)
+    rospy.loginfo("saved tree plot to %s", path)
+
 
 def odom_start_cb(msg):
     global start
@@ -94,7 +113,11 @@ if __name__ == "__main__":
     rospy.Subscriber('/odom', Odometry, odom_update_cb)
     rospy.sleep(0.5)
 
-    if route:
-        plot_all(E, route, grid) #if we uncomment this we can see the plot
+    if len(route) < 2 or dist(route[0], start) > 1e-6:
+        rospy.logerr("RRT found no path to %s in %d iterations", goal, iters)
+    else:
+        rospy.loginfo("RRT path with %d waypoints, %d tree nodes", len(route), len(V))
+        save_plot(E, route, grid, os.path.join(os.path.expanduser("~"), ".ros", "rrt_tree.png"))
         follow_route(route)
+        rospy.loginfo("goal reached")
     rospy.spin()
